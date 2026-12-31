@@ -135,23 +135,39 @@ article {
   }
 }
 
-:is(blockquote, details) {
-  border-inline-start: 2px solid var(--border);
-  padding-inline-start: 1rem;
-}
-
 blockquote {
   margin: 1.5rem 0;
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 1rem;
 }
 
 details {
   & > summary {
     cursor: pointer;
     font-weight: 500;
+    list-style: none;
   }
 
-  & > summary::marker {
+  & > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  /* Fixed width so the text doesn't shift on toggle */
+  & > summary::before {
+    content: "▸";
+    display: inline-block;
+    width: 1.25rem;
     color: var(--muted);
+  }
+
+  &[open] > summary::before {
+    content: "▾";
+  }
+
+  &::details-content {
+    margin-inline-start: 0.25rem;
+    border-inline-start: 2px solid var(--border);
+    padding-inline-start: 1rem;
   }
 
   & > :last-child {
