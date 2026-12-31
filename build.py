@@ -1,9 +1,17 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["markdown==3.10.2", "pygments==2.20.0"]
+# ///
+
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import format_datetime
 from functools import partial
+from html import escape
 from pathlib import Path
 from shutil import copytree, rmtree
+from textwrap import dedent
 from xml.etree import ElementTree as ET
 
 import http.server
@@ -12,7 +20,8 @@ import sys
 import webbrowser
 
 import markdown
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from pygments.styles import get_style_by_name
+from pygments.token import STANDARD_TYPES
 
 INPUT = Path("input")
 OUTPUT = Path("output")
@@ -32,7 +41,7 @@ CODEHILITE_CONFIG = {
 }
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Post:
     title: str
     date: str
@@ -59,7 +68,7 @@ def clean_html(content: str) -> str:
 def read_post(path: Path) -> Post:
     """Parse one Markdown post and its frontmatter."""
     parser = markdown_parser()
-    content = clean_html(parser.convert(path.read_text()))
+    content = clean_html(parser.convert(path.read_text(encoding="utf-8")))
     meta = {key: values[0] for key, values in parser.Meta.items()}
     tags = [tag.strip() for tag in meta.get("tags", "").split(",") if tag.strip()]
     return Post(
@@ -71,6 +80,127 @@ def read_post(path: Path) -> Post:
     )
 
 
+def render_feed_links(tags: list[str], include_all: bool = True) -> str:
+    """Render RSS <link> tags for the site feed and any tag feeds."""
+    links = [
+        '<link rel="alternate" type="application/rss+xml" title="Max Humber" href="/feed.xml">'
+    ] if include_all else []
+    links.extend(
+        f'<link rel="alternate" type="application/rss+xml" title="#{escape(tag)}" href="/feed/{escape(tag)}.xml">'
+        for tag in tags
+    )
+    return "\n".join(links)
+
+
+def render_page(
+    content: str,
+    feeds: str,
+    title: str = "Max Humber",
+    path: str | None = None,
+) -> str:
+    """Wrap body HTML in the shared site shell."""
+    head_links = [
+        '<link rel="stylesheet" href="/static/highlight.css">',
+        '<link rel="stylesheet" href="/static/style.css">',
+    ]
+    if path is not None:
+        head_links.append(f'<link rel="canonical" href="{SITE}{escape(path)}">')
+    head_links.extend(feeds.splitlines())
+    return dedent("""\
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>{title}</title>
+            {head}
+            <script defer src="https://cloud.umami.is/script.js" data-website-id="49865e68-5a7e-4e56-9ff3-4f1719b00f03" data-domains="maxhumber.com" data-do-not-track="true"></script>
+        </head>
+        <body>
+            <header>
+                <nav aria-label="Site">
+                    <a href="/">
+                        <picture>
+                            <source media="(prefers-color-scheme: dark)" srcset="/static/signature-dark.png">
+                            <img src="/static/signature.png" alt="Max Humber">
+                        </picture>
+                    </a>
+                    <ul>
+                        <li><a href="https://bracket.ltd/">Apps</a></li>
+                        <li><a href="https://github.com/maxhumber">GitHub</a></li>
+                        <li><a href="https://linkedin.com/in/maxhumber">LinkedIn</a></li>
+                    </ul>
+                </nav>
+            </header>
+            <main>
+                {content}
+            </main>
+        </body>
+        </html>""").format(
+        title=escape(title),
+        head="\n    ".join(head_links),
+        content=content,
+    )
+
+
+def render_post_list(posts: list[Post]) -> str:
+    """Render an unordered list of post links and dates."""
+    items = "\n".join(
+        f'    <li><a href="/{escape(post.slug)}">{escape(post.title)}</a> <time datetime="{escape(post.date)}">{escape(post.date)}</time></li>'
+        for post in posts
+    )
+    return f"<ul>\n{items}\n</ul>"
+
+
+def render_post(post: Post, feeds: str) -> str:
+    """Render one post page."""
+    tags = " ".join(
+        f'<a href="/{escape(tag)}">#{escape(tag)}</a>' for tag in post.tags
+    )
+    content = dedent("""\
+        <article>
+            <header>
+                <h1>{title}</h1>
+                <time datetime="{date}">{date}</time>
+                <div class="tags">{tags}</div>
+            </header>
+            {body}
+        </article>""").format(
+        title=escape(post.title),
+        date=escape(post.date),
+        tags=tags,
+        body=post.content,
+    )
+    return render_page(
+        content,
+        feeds=feeds,
+        title=f"{post.title} - Max Humber",
+        path=f"/{post.slug}",
+    )
+
+
+def render_tag(tag: str, posts: list[Post]) -> str:
+    """Render a tag archive page."""
+    rss_path = f"/feed/{escape(tag)}.xml"
+    content = (
+        f'<h1>#{escape(tag)} <a href="{rss_path}">'
+        f'<img src="/static/rss.svg" width="14" height="14" alt="RSS"></a></h1>\n'
+        f"{render_post_list(posts)}"
+    )
+    return render_page(
+        content,
+        feeds=render_feed_links([tag], include_all=False),
+        title=f"#{tag} - Max Humber",
+        path=f"/{tag}",
+    )
+
+
+def render_404(feeds: str) -> str:
+    """Render the 404 page."""
+    content = '<h1>Not Found</h1>\n<p>That page does not exist. Try the <a href="/">index</a>.</p>'
+    return render_page(content, feeds=feeds, title="Not Found - Max Humber")
+
+
 def add_feed_item(channel: ET.Element, post: Post) -> None:
     """Append one post to an RSS channel."""
     item = ET.SubElement(channel, "item")
@@ -78,29 +208,29 @@ def add_feed_item(channel: ET.Element, post: Post) -> None:
     ET.SubElement(item, "link").text = f"{SITE}/{post.slug}"
     content = re.sub(r"""(src=["'])images/""", rf"\1{SITE}/images/", post.content)
     ET.SubElement(item, "description").text = content
-    ET.SubElement(item, "pubDate").text = format_datetime(
-        datetime.strptime(post.date, "%Y-%m-%d")
-    )
+    published = datetime.fromisoformat(post.date).replace(tzinfo=timezone.utc)
+    ET.SubElement(item, "pubDate").text = format_datetime(published, usegmt=True)
     ET.SubElement(item, "guid").text = f"{SITE}/{post.slug}"
 
 
-def render_rss(posts: list[Post], tag: str) -> bytes:
-    """Build an RSS feed for one tag."""
+def render_rss(posts: list[Post], tag: str | None = None) -> bytes:
+    """Build an RSS feed for all posts or one tag."""
     rss = ET.Element(
         "rss",
         version="2.0",
         attrib={"xmlns:atom": "http://www.w3.org/2005/Atom"},
     )
     channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = f"Max Humber's #{tag} Posts"
-    ET.SubElement(channel, "link").text = f"{SITE}/{tag}"
-    description = f"Posts tagged with #{tag} by Max Humber"
-    ET.SubElement(channel, "description").text = description
+    ET.SubElement(channel, "title").text = f"Max Humber's #{tag} Posts" if tag else "Max Humber"
+    ET.SubElement(channel, "link").text = f"{SITE}/{tag}" if tag else SITE
+    ET.SubElement(channel, "description").text = (
+        f"Posts tagged with #{tag} by Max Humber" if tag else "Posts by Max Humber"
+    )
     ET.SubElement(channel, "language").text = "en"
     ET.SubElement(
         channel,
         "atom:link",
-        href=f"{SITE}/feed/{tag}.xml",
+        href=f"{SITE}/feed/{tag}.xml" if tag else f"{SITE}/feed.xml",
         rel="self",
         type="application/rss+xml",
     )
@@ -109,62 +239,12 @@ def render_rss(posts: list[Post], tag: str) -> bytes:
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
 
 
-def site_environment(tags: list[str]) -> Environment:
-    """Return templates with the values every page shares."""
-    environment = Environment(
-        loader=FileSystemLoader("templates"),
-        trim_blocks=True,
-        lstrip_blocks=True,
-        autoescape=select_autoescape(["html", "xml"]),
-    )
-    environment.globals.update(tags=tags)
-    return environment
-
-
-def write_page(
-    environment: Environment,
-    template: str,
-    destination: Path,
-    **context: object,
-) -> None:
-    """Render a template to one HTML file."""
-    destination.write_text(environment.get_template(template).render(**context))
-
-
 def prepare_output() -> None:
     """Recreate the output directory with static assets."""
     rmtree(OUTPUT, ignore_errors=True)
     OUTPUT.mkdir()
     copytree("assets", OUTPUT, dirs_exist_ok=True)
     copytree(INPUT / "images", OUTPUT / "images", dirs_exist_ok=True)
-
-
-def write_posts(environment: Environment, posts: list[Post]) -> None:
-    """Render every post page."""
-    for post in posts:
-        write_page(
-            environment,
-            "post.html",
-            OUTPUT / f"{post.slug}.html",
-            post=post,
-        )
-
-
-def write_tags(environment: Environment, posts: list[Post], tags: list[str]) -> None:
-    """Render tag pages and their RSS feeds."""
-    feed_directory = OUTPUT / "feed"
-    feed_directory.mkdir()
-    for tag in tags:
-        tagged = [post for post in posts if tag in post.tags]
-        write_page(
-            environment,
-            "tag.html",
-            OUTPUT / f"{tag}.html",
-            tag=tag,
-            posts=tagged,
-            rss_path=f"/feed/{tag}.xml",
-        )
-        (feed_directory / f"{tag}.xml").write_bytes(render_rss(tagged, tag))
 
 
 def build() -> None:
@@ -177,19 +257,40 @@ def build() -> None:
         reverse=True,
     )
     tags = sorted({tag for post in tagged for tag in post.tags})
-    environment = site_environment(tags)
-    write_posts(environment, posts)
-    write_tags(environment, tagged, tags)
-    write_page(environment, "index.html", OUTPUT / "index.html", posts=tagged)
-    write_page(
-        environment,
-        "404.html",
-        OUTPUT / "404.html",
+    feeds = render_feed_links(tags)
+    for post in posts:
+        (OUTPUT / f"{post.slug}.html").write_text(
+            render_post(post, feeds), encoding="utf-8"
+        )
+    feed_dir = OUTPUT / "feed"
+    feed_dir.mkdir()
+    (OUTPUT / "feed.xml").write_bytes(render_rss(tagged))
+    for tag in tags:
+        tag_posts = [post for post in tagged if tag in post.tags]
+        (OUTPUT / f"{tag}.html").write_text(render_tag(tag, tag_posts), encoding="utf-8")
+        (feed_dir / f"{tag}.xml").write_bytes(render_rss(tag_posts, tag))
+    (OUTPUT / "index.html").write_text(
+        render_page(render_post_list(tagged), feeds, path="/"), encoding="utf-8"
     )
+    (OUTPUT / "404.html").write_text(render_404(feeds), encoding="utf-8")
+
+
+def input_signature() -> tuple[tuple[str, int], ...]:
+    """Snapshot Markdown filenames and mtimes to detect edits during preview."""
+    return tuple(sorted((path.name, path.stat().st_mtime_ns) for path in INPUT.glob("*.md")))
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
-    """Resolve extensionless URLs the way GitHub Pages does."""
+    """Resolve extensionless URLs the way GitHub Pages does, rebuilding on edits."""
+
+    last_signature: tuple[tuple[str, int], ...] = ()
+
+    def do_GET(self) -> None:
+        signature = input_signature()
+        if signature != Handler.last_signature:
+            build()
+            Handler.last_signature = signature
+        super().do_GET()
 
     def translate_path(self, path: str) -> str:
         local = super().translate_path(path)
@@ -200,6 +301,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def preview(port: int = 8000) -> None:
     """Serve output locally."""
+    Handler.last_signature = input_signature()
     handler = partial(Handler, directory=str(OUTPUT))
     with http.server.ThreadingHTTPServer(("", port), handler) as server:
         print(f"Serving at http://localhost:{port}")
@@ -210,7 +312,35 @@ def preview(port: int = 8000) -> None:
             print()
 
 
+def token_color(style, token) -> str:
+    """Return a token's hex color from a Pygments style, or currentColor."""
+    value = style.style_for_token(token)["color"]
+    return f"#{value}" if value else "currentColor"
+
+
+def highlight() -> None:
+    """Print highlight.css by merging two Pygments themes into light-dark() colors."""
+    light = get_style_by_name("lovelace")
+    dark = get_style_by_name("github-dark")
+    print("/* lovelace (light) + github-dark (dark), see build.py */")
+    for token, name in STANDARD_TYPES.items():
+        if not name or name in ("hll", "lineno", "w"):
+            continue
+        light_hex, dark_hex = token_color(light, token), token_color(dark, token)
+        if light_hex == dark_hex == "currentColor":
+            continue
+        rules = [f"color: light-dark({light_hex}, {dark_hex})"]
+        if light.style_for_token(token)["bold"]:
+            rules.append("font-weight: bold")
+        if light.style_for_token(token)["italic"]:
+            rules.append("font-style: italic")
+        print(f".highlight .{name} {{ {'; '.join(rules)} }}")
+
+
 if __name__ == "__main__":
-    build()
-    if "preview" in sys.argv[1:]:
-        preview()
+    if "highlight" in sys.argv[1:]:
+        highlight()
+    else:
+        build()
+        if "preview" in sys.argv[1:]:
+            preview()

@@ -1,16 +1,14 @@
-PYTHON := venv/bin/python
-
 .PHONY: build preview highlight image
 
 build:
-	$(PYTHON) build.py
+	uv run build.py
 
 preview:
-	$(PYTHON) build.py preview
+	uv run build.py preview
 
 # regenerate syntax highlighting colours (rarely needed)
 highlight:
-	$(PYTHON) highlight.py > assets/static/highlight.css
+	uv run build.py highlight > assets/static/highlight.css
 
 # make image IMG=~/Desktop/books_2025.png
 image:

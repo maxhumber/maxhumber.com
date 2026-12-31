@@ -1,6 +1,5 @@
 .DS_Store
 __pycache__/
-venv/
 output/
 drafts/
 playground.py

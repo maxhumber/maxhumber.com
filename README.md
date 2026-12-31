@@ -1,6 +1,6 @@
 # maxhumber.com
 
-Small static blog. Markdown in, HTML out.
+Small static blog. Markdown in, HTML out. Requires `uv`.
 
 ```sh
 make build    # render input/ to output/

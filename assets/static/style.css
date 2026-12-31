@@ -52,7 +52,7 @@ a {
   }
 }
 
-:is(a, pre, table):focus-visible {
+:is(a, summary, pre, table):focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 3px;
 }
@@ -79,26 +79,20 @@ nav {
   }
 }
 
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
 /* Index and tag listings */
 
 main > ul {
   list-style: none;
   margin-block: 1rem;
   padding: 0;
-}
 
-main > ul > li {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0 1rem;
-  align-items: baseline;
-  padding-block: 0.15rem;
+  & > li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 1rem;
+    align-items: baseline;
+    padding-block: 0.15rem;
+  }
 }
 
 time {
@@ -115,12 +109,9 @@ article {
   & header {
     margin-block-end: 1.5rem;
 
-    & time {
-      display: inline;
-    }
-
     & .tags {
       display: inline-flex;
+      flex-wrap: wrap;
       gap: 0.5rem;
       margin-inline-start: 0.75rem;
 
@@ -144,18 +135,23 @@ article {
   }
 }
 
-blockquote {
-  margin-block: 1.5rem;
+:is(blockquote, details) {
   border-inline-start: 2px solid var(--border);
   padding-inline-start: 1rem;
 }
 
-details {
-  border-inline-start: 2px solid var(--border);
-  padding-inline-start: 1rem;
+blockquote {
+  margin: 1.5rem 0;
+}
 
+details {
   & > summary {
     cursor: pointer;
+    font-weight: 500;
+  }
+
+  & > summary::marker {
+    color: var(--muted);
   }
 
   & > :last-child {
@@ -163,9 +159,15 @@ details {
   }
 }
 
+cite {
+  color: var(--muted);
+  font-style: normal;
+  font-size: 0.9em;
+}
+
 /* Code */
 
-:is(pre, code, .highlight) {
+:is(pre, code) {
   font-family: ui-monospace, monospace;
   font-size: 0.95em;
   border-radius: 4px;
@@ -185,12 +187,14 @@ pre {
   & code {
     padding: 0;
     background: none;
+    font-size: inherit;
   }
 }
 
 .highlight {
   margin-block: 1rem;
   background: var(--code-bg);
+  border-radius: 4px;
 
   & pre {
     margin: 0;
