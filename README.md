@@ -26,4 +26,4 @@ make image IMG=~/Desktop/books_2026.png
 
 Converts an image to a 900px JPEG in `input/images/`. 
 
-Push `master` to deploy with GitHub Pages.
+Push `main` to deploy with GitHub Pages.
